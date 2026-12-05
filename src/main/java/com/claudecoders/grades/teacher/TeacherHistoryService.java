@@ -6,11 +6,15 @@ import com.claudecoders.grades.jurymember.JuryMemberRepository;
 import com.claudecoders.grades.researchwork.ResearchWorkRepository;
 import com.claudecoders.grades.resolution.Resolution;
 import com.claudecoders.grades.shared.exception.ResourceNotFoundException;
+import com.claudecoders.grades.teacher.dto.TeacherDirectoryItem;
 import com.claudecoders.grades.teacher.dto.TeacherHistoryResponse;
+import com.claudecoders.grades.teacher.dto.TeacherParticipationCount;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +39,27 @@ public class TeacherHistoryService {
 
     public List<TeacherHistoryResponse> history(Long teacherId) {
         return history(teacherId, null);
+    }
+
+    public List<TeacherDirectoryItem> directory() {
+        var advisorCounts = countsByTeacher(advisors.countCurrentByTeacher());
+        var juryCounts = countsByTeacher(juryMembers.countCurrentByTeacher());
+        return teachers.findAll().stream()
+                .map(
+                        teacher ->
+                                TeacherDirectoryItem.from(
+                                        teacher,
+                                        advisorCounts.getOrDefault(teacher.getId(), 0L),
+                                        juryCounts.getOrDefault(teacher.getId(), 0L)))
+                .toList();
+    }
+
+    private static Map<Long, Long> countsByTeacher(List<TeacherParticipationCount> counts) {
+        return counts.stream()
+                .collect(
+                        Collectors.toMap(
+                                TeacherParticipationCount::getTeacherId,
+                                TeacherParticipationCount::getTotal));
     }
 
     public List<TeacherHistoryResponse> history(Long teacherId, Integer year) {

@@ -422,6 +422,20 @@ class BackendObservationsIntegrationTest {
         mvc.perform(get("/api/v1/teachers/{id}/history", drawOnly.getId()).with(auth()))
                 .andExpect(status().isOk())
                 .andExpect(content().json("[]"));
+        advisor(e, former, 2025);
+        advisor(e, current, 2026);
+        var directory =
+                mvc.perform(get("/api/v1/teachers/directory").with(auth()))
+                        .andExpect(status().isOk());
+        for (var teacher : new Teacher[] {former, current, drawOnly}) {
+            int expected = teacher.getId().equals(current.getId()) ? 1 : 0;
+            directory.andExpect(
+                    jsonPath("$[?(@.id == %s)].advisorCount", teacher.getId())
+                            .value(org.hamcrest.Matchers.contains(expected)));
+            directory.andExpect(
+                    jsonPath("$[?(@.id == %s)].juryCount", teacher.getId())
+                            .value(org.hamcrest.Matchers.contains(expected)));
+        }
     }
 
     @Test
@@ -591,6 +605,48 @@ class BackendObservationsIntegrationTest {
                                         .formatted(resolution));
         if (ifMatch != null) request.header("If-Match", ifMatch);
         return mvc.perform(request);
+    }
+
+    @Test
+    void rejectsNewDrawWithoutTeachersAndPreservesUnchangedLegacyDraw() throws Exception {
+        var e = expediente("DRAW-" + suffix);
+        var legacy = new com.claudecoders.grades.jurydraw.JuryDraw();
+        legacy.setExpedient(e);
+        legacy.setDrawDate(LocalDate.of(2025, 2, 1));
+        legacy = draws.saveAndFlush(legacy);
+
+        String payload =
+                """
+                {"resolutions":[],"advisor":null,"jury":null,"draws":[%s],"defense":null}
+                """;
+        var url = "/api/v1/expedients/" + e.getId() + "/academic";
+        mvc.perform(
+                        put(url).with(auth())
+                                .header("If-Match", etag(e.getId()))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        payload.formatted(
+                                                """
+                                {"date":"2025-02-02","teacherIds":[]}
+                                """)))
+                .andExpect(status().isBadRequest())
+                .andExpect(
+                        jsonPath("$.validationErrors['draws[0].teacherIds']")
+                                .value("Seleccione al menos un docente para el sorteo"));
+        assertEquals(1, draws.findByExpedientIdOrderByDrawDateDescIdDesc(e.getId()).size());
+
+        mvc.perform(
+                        put(url).with(auth())
+                                .header("If-Match", etag(e.getId()))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        payload.formatted(
+                                                """
+                                {"id":%s,"date":"2025-02-01","teacherIds":[]}
+                                """
+                                                        .formatted(legacy.getId()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.draws[0].id").value(legacy.getId()));
     }
 
     @Test

@@ -97,6 +97,8 @@ Endpoints agregados para sincronizar con el frontend:
 - `GET /api/v1/dashboard`
 - `GET /api/v1/expedients/search`
 - `GET /api/v1/expedients/{id}/detail`
+- `GET /api/v1/teachers/directory` incluye `advisorCount` y `juryCount` calculados con el
+  mismo criterio de designaciones vigentes que el historial.
 - `GET /api/v1/teachers/{id}/history`
 - `GET /api/v1/reports/statistics`
 - `GET /api/v1/reports/teachers`
