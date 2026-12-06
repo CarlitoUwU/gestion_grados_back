@@ -26,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.security.core.Authentication;
@@ -154,6 +155,10 @@ public class ExpedientAcademicService {
                     || d.date().isAfter(LocalDate.now(clock)))
                 invalid(path + ".date", "Debe estar entre el inicio y hoy en Lima");
             validateClientId(d.resolutionClientId(), clientIds, path + ".resolutionClientId");
+            if (d.teacherIds().isEmpty()
+                    && !preservesEmptyDraw(d, existingDraws.get(d.id()), request.resolutions())) {
+                invalid(path + ".teacherIds", "Seleccione al menos un docente para el sorteo");
+            }
             Set<Long> drawTeachers = new HashSet<>();
             for (Long teacherId : d.teacherIds()) {
                 refs.teacher(teacherId);
@@ -261,6 +266,26 @@ public class ExpedientAcademicService {
         expedient.setUpdatedAt(LocalDateTime.now(clock));
         expedients.flush();
         return queries.detail(id);
+    }
+
+    /** Allows other sections to keep an unchanged legacy draw that has no members. */
+    private boolean preservesEmptyDraw(
+            AcademicRequest.DrawInput input,
+            JuryDraw existing,
+            List<AcademicRequest.ResolutionInput> resolutions) {
+        if (existing == null || !input.date().equals(existing.getDrawDate())) return false;
+        var linked = existing.getResolution();
+        boolean sameResolution =
+                linked == null
+                        ? input.resolutionClientId() == null
+                        : input.resolutionClientId() != null
+                                && resolutions.stream()
+                                        .anyMatch(
+                                                r ->
+                                                        Objects.equals(r.id(), linked.getId())
+                                                                && input.resolutionClientId()
+                                                                        .equals(r.clientId()));
+        return sameResolution && drawMembers.findByJuryDrawIdOrderById(existing.getId()).isEmpty();
     }
 
     private static void validateClientId(String id, Set<String> ids, String field) {

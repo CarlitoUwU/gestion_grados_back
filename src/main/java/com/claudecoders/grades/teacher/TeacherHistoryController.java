@@ -1,5 +1,6 @@
 package com.claudecoders.grades.teacher;
 
+import com.claudecoders.grades.teacher.dto.TeacherDirectoryItem;
 import com.claudecoders.grades.teacher.dto.TeacherHistoryResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -19,6 +20,12 @@ public class TeacherHistoryController {
 
     public TeacherHistoryController(TeacherHistoryService service) {
         this.service = service;
+    }
+
+    @GetMapping("/directory")
+    @Operation(summary = "Listar docentes con sus participaciones vigentes")
+    public List<TeacherDirectoryItem> directory() {
+        return service.directory();
     }
 
     @GetMapping("/{id}/history")
