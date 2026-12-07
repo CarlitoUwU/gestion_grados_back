@@ -92,6 +92,7 @@ public class ExpedientService {
     public ExpedientResponse update(Long id, ExpedientRequest r, Authentication authentication) {
         checkStartDate(r.startDate());
         Expedient v = get(id);
+        checkModalityChange(v, r.modalityId());
         if (!v.getNumber().equalsIgnoreCase(r.number().trim())) checkNumber(r.number(), id);
         toEntity(v, r);
         v.setUpdatedBy(currentUser.from(authentication));
@@ -152,6 +153,7 @@ public class ExpedientService {
         Expedient value = get(id);
         checkNumber(r.number(), id);
         checkComplete(r);
+        checkModalityChange(value, r.modalityId());
         Graduate proposed = fillGraduate(new Graduate(), r.graduate());
         Graduate current = value.getGraduate();
         if (repository.existsByGraduateIdAndIdNot(current.getId(), id)
@@ -338,6 +340,7 @@ public class ExpedientService {
     }
 
     private void apply(Expedient expedient, ExpedientWriteRequest request, Authentication auth) {
+        checkModalityChange(expedient, request.modalityId());
         var modality = refs.modality(request.modalityId());
         var status = refs.status(request.statusId());
         if (modality != null && !modality.isActive()) {
@@ -400,5 +403,33 @@ public class ExpedientService {
 
     private static String blankNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private void checkModalityChange(Expedient expedient, Long modalityId) {
+        if (expedient.getId() == null
+                || Objects.equals(
+                        expedient.getModality() == null ? null : expedient.getModality().getId(),
+                        modalityId)) return;
+        String status =
+                expedient.getStatus() == null
+                        ? ""
+                        : expedient.getStatus().getName().trim().toLowerCase(Locale.ROOT);
+        boolean finalizedDefense =
+                defenses.findByExpedientId(expedient.getId()).stream()
+                        .anyMatch(
+                                defense ->
+                                        defense.getDefenseDate() != null
+                                                && !defense.getDefenseDate()
+                                                        .isAfter(LocalDate.now(clock))
+                                                && defense.getResult() != null
+                                                && !defense.getResult().isBlank()
+                                                && !defense.getResult()
+                                                        .trim()
+                                                        .equalsIgnoreCase("Pendiente"));
+        if (status.equals("completado") || status.equals("sustentado") || finalizedDefense) {
+            throw new BusinessValidationException(
+                    "modalityId",
+                    "La modalidad no puede cambiarse en un expediente completado o con sustentación finalizada.");
+        }
     }
 }

@@ -2,16 +2,30 @@ package com.claudecoders.grades.expedient;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.claudecoders.grades.expedient.dto.CompleteExpedientRequest;
 import com.claudecoders.grades.expedient.dto.ExpedientProcessRequests;
+import com.claudecoders.grades.expedient.dto.ExpedientRequest;
 import com.claudecoders.grades.expedient.dto.ExpedientWriteRequest;
 import com.claudecoders.grades.expedientstatus.ExpedientStatus;
 import com.claudecoders.grades.expedientstatus.ExpedientStatusRepository;
 import com.claudecoders.grades.graduate.GraduateRepository;
+import com.claudecoders.grades.modality.DegreeModality;
+import com.claudecoders.grades.modality.DegreeModalityRepository;
 import com.claudecoders.grades.researchwork.ResearchWorkRepository;
+import com.claudecoders.grades.school.School;
+import com.claudecoders.grades.school.SchoolRepository;
+import com.claudecoders.grades.shared.exception.BusinessValidationException;
 import com.claudecoders.grades.shared.exception.ResourceNotFoundException;
 import com.claudecoders.grades.teacher.Teacher;
 import com.claudecoders.grades.teacher.TeacherRepository;
+import com.claudecoders.grades.user.User;
+import com.claudecoders.grades.user.UserRepository;
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.util.List;
@@ -19,11 +33,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.json.JsonMapper;
 
 @ActiveProfiles("test")
+@AutoConfigureMockMvc
 @SpringBootTest(
         properties = {
             "spring.datasource.url=jdbc:h2:mem:workflow;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
@@ -44,6 +63,11 @@ public class ExpedientWorkflowTest {
     @Autowired ResearchWorkRepository research;
     @Autowired TeacherRepository teachers;
     @Autowired ExpedientStatusRepository statuses;
+    @Autowired DegreeModalityRepository modalities;
+    @Autowired SchoolRepository schools;
+    @Autowired UserRepository users;
+    @Autowired MockMvc mvc;
+    @Autowired JsonMapper mapper;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeEach
@@ -62,8 +86,11 @@ public class ExpedientWorkflowTest {
                         "research_works",
                         "expedients",
                         "graduates",
+                        "schools",
                         "teachers",
-                        "expedient_statuses")) {
+                        "degree_modalities",
+                        "expedient_statuses",
+                        "users")) {
             jdbc.update("delete from " + table);
         }
     }
@@ -207,6 +234,189 @@ public class ExpedientWorkflowTest {
         Teacher teacher = new Teacher();
         teacher.setFullName(name);
         return teachers.save(teacher).getId();
+    }
+
+    @Test
+    void completedExpedientRejectsModalityChangeButAllowsOtherEdits() {
+        Long original = modality("Tesis");
+        Long other = modality("Articulo");
+        var created =
+                service.create(withModality(request("EXP-CLOSED", "Title", null), original), null);
+        var completed = new ExpedientStatus();
+        completed.setName("Completado");
+        completed = statuses.save(completed);
+        var entity = expedients.findById(created.summary().id()).orElseThrow();
+        entity.setStatus(completed);
+        expedients.save(entity);
+
+        assertThatThrownBy(
+                        () ->
+                                service.update(
+                                        "EXP-CLOSED",
+                                        withModality(request("EXP-CLOSED", "Changed", null), other),
+                                        null))
+                .isInstanceOf(BusinessValidationException.class)
+                .satisfies(
+                        error ->
+                                assertThat(((BusinessValidationException) error).getErrors())
+                                        .containsKey("modalityId"));
+        assertThat(queries.detail("EXP-CLOSED").research().title()).isEqualTo("Title");
+        assertThat(queries.detail("EXP-CLOSED").summary().modalityId()).isEqualTo(original);
+
+        var updated =
+                service.update(
+                        "EXP-CLOSED",
+                        withModality(request("EXP-CLOSED", "Edited title", null), original),
+                        null);
+        assertThat(updated.research().title()).isEqualTo("Edited title");
+        assertThat(updated.summary().modalityId()).isEqualTo(original);
+    }
+
+    @Test
+    void finalizedDefenseLocksModalityWhilePendingDefenseAllowsChange() {
+        Long original = modality("Tesis");
+        Long other = modality("Articulo");
+        service.create(withModality(request("EXP-DEFENSE", "Title", null), original), null);
+        processes.defense(
+                "EXP-DEFENSE",
+                new ExpedientProcessRequests.Defense(LocalDate.of(2026, 6, 1), "Pendiente"),
+                null);
+        service.update(
+                "EXP-DEFENSE", withModality(request("EXP-DEFENSE", "Title", null), other), null);
+        processes.defense(
+                "EXP-DEFENSE",
+                new ExpedientProcessRequests.Defense(LocalDate.of(2026, 6, 1), "Aprobado"),
+                null);
+        assertThatThrownBy(
+                        () ->
+                                service.update(
+                                        "EXP-DEFENSE",
+                                        withModality(
+                                                request("EXP-DEFENSE", "Changed", null), original),
+                                        null))
+                .isInstanceOf(BusinessValidationException.class);
+        assertThat(queries.detail("EXP-DEFENSE").summary().modalityId()).isEqualTo(other);
+    }
+
+    private Long modality(String name) {
+        var modality = new DegreeModality();
+        modality.setName(name);
+        return modalities.save(modality).getId();
+    }
+
+    @Test
+    void legacyCreationAcceptsGraduateIdAndBothUpdateEndpointsEnforceModalityLock()
+            throws Exception {
+        var user = new User();
+        user.setGoogleSubject("workflow-admin");
+        user.setFullName("Administrador QA");
+        user.setEmail("workflow-admin@unsa.edu.pe");
+        users.save(user);
+        var school = new School();
+        school.setName("Escuela QA");
+        school = schools.save(school);
+        Long original = modality("Tesis");
+        Long other = modality("Articulo");
+        var created =
+                service.create(
+                        withModality(request("EXP-BASE", "Title", school.getId()), original), null);
+        var registered = new ExpedientStatus();
+        registered.setName("Registrado");
+        registered = statuses.save(registered);
+        var legacy =
+                new ExpedientRequest(
+                        "EXP-LEGACY",
+                        LocalDate.of(2026, 3, 15),
+                        created.summary().graduateId(),
+                        original,
+                        registered.getId(),
+                        null,
+                        null);
+        mvc.perform(
+                        post("/api/v1/expedients/legacy")
+                                .with(jwt().jwt(token -> token.subject("workflow-admin")))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(mapper.writeValueAsString(legacy)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.graduateId").value(created.summary().graduateId()));
+
+        var completed = new ExpedientStatus();
+        completed.setName("Completado");
+        completed = statuses.save(completed);
+        var entity = expedients.findById(created.summary().id()).orElseThrow();
+        entity.setStatus(completed);
+        expedients.save(entity);
+        var complete =
+                new CompleteExpedientRequest(
+                        "EXP-BASE",
+                        legacy.startDate(),
+                        other,
+                        registered.getId(),
+                        new CompleteExpedientRequest.GraduateInput(
+                                "72345678",
+                                "Sofia",
+                                "Valdivia Paredes",
+                                null,
+                                school.getId(),
+                                "Pregrado"),
+                        new CompleteExpedientRequest.ResearchInput("Changed title", null));
+        mvc.perform(
+                        put("/api/v1/expedients/" + entity.getId() + "/complete")
+                                .with(jwt().jwt(token -> token.subject("workflow-admin")))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(mapper.writeValueAsString(complete)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors.modalityId").exists());
+        mvc.perform(
+                        put("/api/v1/expedients/EXP-BASE")
+                                .with(jwt().jwt(token -> token.subject("workflow-admin")))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        mapper.writeValueAsString(
+                                                withModality(
+                                                        request(
+                                                                "EXP-BASE",
+                                                                "Changed title",
+                                                                school.getId()),
+                                                        other))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors.modalityId").exists());
+        assertThat(queries.detail("EXP-BASE").summary().modalityId()).isEqualTo(original);
+        assertThat(queries.detail("EXP-BASE").summary().statusName()).isEqualTo("Completado");
+        assertThat(queries.detail("EXP-BASE").research().title()).isEqualTo("Title");
+    }
+
+    private ExpedientWriteRequest withModality(ExpedientWriteRequest request, Long modalityId) {
+        return new ExpedientWriteRequest(
+                request.number(),
+                request.startDate(),
+                request.degree(),
+                modalityId,
+                request.statusId(),
+                request.observations(),
+                request.graduate(),
+                request.research());
+    }
+
+    @Test
+    void drawRequiresAnExistingExpedientAndDistinctTeachers() {
+        Long teacherId = teacher("Docente de prueba");
+        var request =
+                new ExpedientProcessRequests.Draw(
+                        LocalDate.of(2026, 5, 1), "SORTEO-QA", List.of(teacherId));
+        assertThatThrownBy(() -> processes.draw("SIN-EXPEDIENTE", request, null))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThat(jdbc.queryForObject("select count(*) from jury_draws", Long.class)).isZero();
+
+        service.create(request("EXP-2026-001", "Title", null), null);
+        var repeated =
+                new ExpedientProcessRequests.Draw(
+                        request.drawDate(),
+                        request.resolutionNumber(),
+                        List.of(teacherId, teacherId));
+        assertThatThrownBy(() -> processes.draw("EXP-2026-001", repeated, null))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(queries.detail("EXP-2026-001").draws()).isEmpty();
     }
 
     private ExpedientWriteRequest request(String number, String title, Long schoolId) {
