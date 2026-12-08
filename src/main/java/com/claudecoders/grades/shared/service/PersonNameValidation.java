@@ -1,7 +1,6 @@
 package com.claudecoders.grades.shared.service;
 
 import com.claudecoders.grades.shared.exception.BusinessValidationException;
-
 import java.util.regex.Pattern;
 
 public final class PersonNameValidation {

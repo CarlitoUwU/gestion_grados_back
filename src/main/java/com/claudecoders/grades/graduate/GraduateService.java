@@ -5,11 +5,9 @@ import com.claudecoders.grades.graduate.dto.GraduateResponse;
 import com.claudecoders.grades.shared.exception.ResourceNotFoundException;
 import com.claudecoders.grades.shared.service.EntityReferenceResolver;
 import com.claudecoders.grades.shared.service.PersonNameValidation;
-
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
 
 @Service
 @Transactional(readOnly = true)

@@ -26,7 +26,9 @@ import com.claudecoders.grades.teacher.Teacher;
 import com.claudecoders.grades.teacher.TeacherRepository;
 import com.claudecoders.grades.user.User;
 import com.claudecoders.grades.user.UserRepository;
-
+import java.text.Normalizer;
+import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,12 +39,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
-
 import tools.jackson.databind.json.JsonMapper;
-
-import java.text.Normalizer;
-import java.time.LocalDate;
-import java.util.List;
 
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
