@@ -489,6 +489,66 @@ public class ExpedientWorkflowTest {
         assertThat(queries.detail("QA-NAMES-API").graduate().fullName()).hasSize(300);
     }
 
+    @Test
+    void sharedGraduateFullNameChangeConflictsAndPreservesBothExpedients() throws Exception {
+        var user = new User();
+        user.setGoogleSubject("shared-graduate-admin");
+        user.setFullName("Administrador QA");
+        user.setEmail("shared-graduate-admin@unsa.edu.pe");
+        users.save(user);
+        var auth = jwt().jwt(token -> token.subject(user.getGoogleSubject()));
+        var school = new School();
+        school.setName("Escuela QA");
+        school = schools.save(school);
+        long modalityId = modality("Tesis");
+        var state = new ExpedientStatus();
+        state.setName("Registrado");
+        state = statuses.save(state);
+        var first =
+                service.create(
+                        withModality(
+                                request("SHARED-FIRST", "Original title", school.getId()),
+                                modalityId),
+                        null);
+        var second =
+                service.create(
+                        withModality(
+                                request("SHARED-SECOND", "Other title", school.getId()),
+                                modalityId),
+                        null);
+        assertThat(first.summary().graduateId()).isEqualTo(second.summary().graduateId());
+        var graduate = graduates.findById(first.summary().graduateId()).orElseThrow();
+        graduate.setFirstNames("");
+        graduate.setLastNames("");
+        graduate.setFullName("Nombre Completo");
+        graduates.saveAndFlush(graduate);
+        for (String name : List.of("Nombre Completo", "Nombre Nuevo")) {
+            var complete =
+                    new CompleteExpedientRequest(
+                            "SHARED-FIRST",
+                            first.summary().startDate(),
+                            modalityId,
+                            state.getId(),
+                            new CompleteExpedientRequest.GraduateInput(
+                                    "72345678", null, null, name, school.getId(), "Pregrado"),
+                            new CompleteExpedientRequest.ResearchInput("Original title", null));
+            mvc.perform(
+                            put("/api/v1/expedients/" + first.summary().id() + "/complete")
+                                    .with(auth)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(mapper.writeValueAsString(complete)))
+                    .andExpect(
+                            name.equals("Nombre Completo")
+                                    ? status().isOk()
+                                    : status().isConflict());
+        }
+        assertThat(queries.detail("SHARED-FIRST").summary().graduateName())
+                .isEqualTo("Nombre Completo");
+        assertThat(queries.detail("SHARED-SECOND").summary().graduateName())
+                .isEqualTo("Nombre Completo");
+        assertThat(queries.detail("SHARED-FIRST").research().title()).isEqualTo("Original title");
+    }
+
     private ExpedientWriteRequest withName(ExpedientWriteRequest r, String name) {
         return new ExpedientWriteRequest(
                 r.number(),

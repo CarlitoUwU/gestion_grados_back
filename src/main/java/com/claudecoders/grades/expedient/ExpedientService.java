@@ -159,7 +159,8 @@ public class ExpedientService {
         Graduate proposed = fillGraduate(new Graduate(), r.graduate());
         Graduate current = value.getGraduate();
         if (repository.existsByGraduateIdAndIdNot(current.getId(), id)
-                && (!Objects.equals(current.getFirstNames(), proposed.getFirstNames())
+                && (!Objects.equals(current.getFullName(), proposed.getFullName())
+                        || !Objects.equals(current.getFirstNames(), proposed.getFirstNames())
                         || !Objects.equals(current.getLastNames(), proposed.getLastNames())
                         || !Objects.equals(
                                 current.getDocumentNumber(), proposed.getDocumentNumber())

@@ -237,6 +237,11 @@ class ExpedientIntegrationTest {
                                 .content(complete.replace("Nombre Completo", "Nombre Nuevo")))
                 .andExpect(status().isConflict());
         mvc.perform(
+                        get("/api/v1/expedients/{id}/detail", id)
+                                .with(jwt().jwt(j -> j.subject(subject))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.graduateName").value("Nombre Completo"));
+        mvc.perform(
                         put("/api/v1/expedients/{id}/academic", id)
                                 .with(jwt().jwt(j -> j.subject(subject)))
                                 .header("If-Match", etag(id, subject))
