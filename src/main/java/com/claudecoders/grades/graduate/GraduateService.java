@@ -4,9 +4,12 @@ import com.claudecoders.grades.graduate.dto.GraduateRequest;
 import com.claudecoders.grades.graduate.dto.GraduateResponse;
 import com.claudecoders.grades.shared.exception.ResourceNotFoundException;
 import com.claudecoders.grades.shared.service.EntityReferenceResolver;
-import java.util.List;
+import com.claudecoders.grades.shared.service.PersonNameValidation;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 @Service
 @Transactional(readOnly = true)
@@ -49,6 +52,7 @@ public class GraduateService {
     }
 
     private Graduate toEntity(Graduate v, GraduateRequest r) {
+        PersonNameValidation.validateParts(r.firstNames(), r.lastNames(), "");
         v.setDocumentNumber(blankNull(r.documentNumber()));
         v.setFirstNames(r.firstNames().trim());
         v.setLastNames(r.lastNames().trim());

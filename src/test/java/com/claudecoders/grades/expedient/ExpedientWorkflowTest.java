@@ -26,9 +26,7 @@ import com.claudecoders.grades.teacher.Teacher;
 import com.claudecoders.grades.teacher.TeacherRepository;
 import com.claudecoders.grades.user.User;
 import com.claudecoders.grades.user.UserRepository;
-import java.text.Normalizer;
-import java.time.LocalDate;
-import java.util.List;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,7 +37,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
+
 import tools.jackson.databind.json.JsonMapper;
+
+import java.text.Normalizer;
+import java.time.LocalDate;
+import java.util.List;
 
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
@@ -417,6 +420,125 @@ public class ExpedientWorkflowTest {
         assertThatThrownBy(() -> processes.draw("EXP-2026-001", repeated, null))
                 .isInstanceOf(ResponseStatusException.class);
         assertThat(queries.detail("EXP-2026-001").draws()).isEmpty();
+    }
+
+    @Autowired com.claudecoders.grades.report.ReportService reports;
+
+    @Test
+    void namesRejectInvalidCharactersAndOver300WithoutSaving() {
+        var base = request("QA-NAMES", "Title", null);
+        for (String name : List.of("12345 ##", "Ana123", "Ana #", "A".repeat(301))) {
+            var invalid = withName(base, name);
+            assertThatThrownBy(() -> service.create(invalid, null))
+                    .isInstanceOf(BusinessValidationException.class);
+        }
+        assertThat(graduates.count()).isZero();
+        assertThat(expedients.count()).isZero();
+        String boundary = "Á".repeat(298) + " Ñ";
+        var created = service.create(withName(base, boundary), null);
+        assertThat(created.graduate().fullName()).hasSize(300).isEqualTo(boundary);
+        assertThatThrownBy(() -> service.update("QA-NAMES", withName(base, "12345 ##"), null))
+                .isInstanceOf(BusinessValidationException.class);
+        assertThat(queries.detail("QA-NAMES").graduate().fullName()).isEqualTo(boundary);
+        service.update("QA-NAMES", withName(base, "María-José O’Connor"), null);
+        assertThat(queries.detail("QA-NAMES").graduate().fullName())
+                .isEqualTo("María-José O’Connor");
+    }
+
+    @Test
+    void apiValidatesNamesAndSemesterAndReturnsEmptyTeacherHistory() throws Exception {
+        var user = new User();
+        user.setGoogleSubject("qa-observations");
+        user.setFullName("Administrador QA");
+        user.setEmail("qa-observations@unsa.edu.pe");
+        users.save(user);
+        var auth = jwt().jwt(token -> token.subject("qa-observations"));
+        long tid = teacher("Pedro Núñez Cutipa");
+        mvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                                        "/api/v1/teachers/" + tid + "/history")
+                                .with(auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        mvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                                        "/api/v1/reports/draws")
+                                .param("semester", "3")
+                                .with(auth))
+                .andExpect(status().isBadRequest());
+        var base = request("QA-NAMES-API", "Title", null);
+        for (String name : List.of("12345 ##", "A".repeat(301))) {
+            mvc.perform(
+                            post("/api/v1/expedients")
+                                    .with(auth)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(mapper.writeValueAsString(withName(base, name))))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(expedients.count()).isZero();
+        mvc.perform(
+                        post("/api/v1/expedients")
+                                .with(auth)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        mapper.writeValueAsString(withName(base, "A".repeat(300)))))
+                .andExpect(status().isCreated());
+        mvc.perform(
+                        put("/api/v1/expedients/QA-NAMES-API")
+                                .with(auth)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(mapper.writeValueAsString(withName(base, "12345 ##"))))
+                .andExpect(status().isBadRequest());
+        assertThat(queries.detail("QA-NAMES-API").graduate().fullName()).hasSize(300);
+    }
+
+    private ExpedientWriteRequest withName(ExpedientWriteRequest r, String name) {
+        return new ExpedientWriteRequest(
+                r.number(),
+                r.startDate(),
+                r.degree(),
+                r.modalityId(),
+                r.statusId(),
+                r.observations(),
+                new ExpedientWriteRequest.GraduateInput(
+                        name,
+                        r.graduate().documentNumber(),
+                        r.graduate().studentCode(),
+                        r.graduate().schoolId(),
+                        r.graduate().academicProgram()),
+                r.research());
+    }
+
+    @Test
+    void reportsFilterDrawSemesterAndShowDefendedWorkWithoutTitle() {
+        var created = service.create(request("QA-REPORT", "Title", null), null);
+        Long tid = teacher("Pedro Núñez Cutipa");
+        processes.draw(
+                "QA-REPORT",
+                new ExpedientProcessRequests.Draw(
+                        LocalDate.of(2026, 6, 30), "QA-JUN", List.of(tid)),
+                null);
+        processes.draw(
+                "QA-REPORT",
+                new ExpedientProcessRequests.Draw(LocalDate.of(2026, 7, 1), "QA-JUL", List.of(tid)),
+                null);
+        assertThat(reports.draws(2026, null, 1).rows()).hasSize(1);
+        assertThat(reports.draws(2026, null, 1).rows().getFirst().getFirst())
+                .isEqualTo(LocalDate.of(2026, 6, 30));
+        assertThat(reports.draws(2026, null, 2).rows()).hasSize(1);
+        assertThat(reports.draws(2026, null, 2).rows().getFirst().getFirst())
+                .isEqualTo(LocalDate.of(2026, 7, 1));
+        assertThat(reports.draws(2026, null).rows()).hasSize(2);
+        assertThat(reports.draws(2025, null, 1).rows()).isEmpty();
+        assertThat(reports.draws(2026, Long.MAX_VALUE, 1).rows()).isEmpty();
+        processes.defense(
+                "QA-REPORT",
+                new ExpedientProcessRequests.Defense(LocalDate.of(2026, 7, 2), "Aprobado"),
+                null);
+        research.deleteById(created.research().id());
+        assertThat(reports.defendedWorks(2026, null, null).rows()).hasSize(1);
+        assertThat(reports.defendedWorks(2026, null, null).rows().getFirst().get(4))
+                .isEqualTo("Sin título");
     }
 
     private ExpedientWriteRequest request(String number, String title, Long schoolId) {

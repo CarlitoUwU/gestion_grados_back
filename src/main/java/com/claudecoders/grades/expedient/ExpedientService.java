@@ -16,7 +16,17 @@ import com.claudecoders.grades.shared.exception.BusinessValidationException;
 import com.claudecoders.grades.shared.exception.ConflictException;
 import com.claudecoders.grades.shared.exception.ResourceNotFoundException;
 import com.claudecoders.grades.shared.service.EntityReferenceResolver;
+import com.claudecoders.grades.shared.service.PersonNameValidation;
 import com.claudecoders.grades.user.User;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -25,13 +35,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.Authentication;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional(readOnly = true)
@@ -119,7 +122,8 @@ public class ExpedientService {
                             connection -> {
                                 try (var statement =
                                         connection.prepareStatement(
-                                                "select pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+                                                "select pg_advisory_xact_lock(hashtextextended(?,"
+                                                        + " 0))")) {
                                     statement.setString(1, key);
                                     statement.execute();
                                 }
@@ -244,6 +248,10 @@ public class ExpedientService {
             throw new BusinessValidationException("statusId", "El estado debe estar activo");
         refs.school(r.graduate().schoolId());
         var g = r.graduate();
+        if (g.fullName() != null && !g.fullName().isBlank())
+            PersonNameValidation.validate(g.fullName(), "graduate.fullName");
+        if (g.firstNames() != null && !g.firstNames().isBlank())
+            PersonNameValidation.validateParts(g.firstNames(), g.lastNames(), "graduate.");
         if ((g.firstNames() == null || g.firstNames().isBlank())
                 && (g.fullName() == null || g.fullName().isBlank()))
             throw new BusinessValidationException(
@@ -263,14 +271,15 @@ public class ExpedientService {
     }
 
     private Graduate fillGraduate(Graduate value, CompleteExpedientRequest.GraduateInput g) {
-        String firstNames =
-                g.firstNames() == null || g.firstNames().isBlank()
-                        ? g.fullName().trim()
-                        : g.firstNames().trim();
-        if (firstNames.length() > 150)
-            throw new BusinessValidationException("graduate.firstNames", "Supera 150 caracteres");
-        value.setFirstNames(firstNames);
-        value.setLastNames(g.lastNames() == null ? "" : g.lastNames().trim());
+        if (g.firstNames() == null || g.firstNames().isBlank()) {
+            value.setFirstNames("");
+            value.setLastNames("");
+            value.setFullName(g.fullName().trim());
+        } else {
+            value.setFirstNames(g.firstNames().trim());
+            value.setLastNames(g.lastNames().trim());
+            value.setFullName(null);
+        }
         value.setDocumentNumber(g.documentNumber() == null ? null : g.documentNumber().trim());
         value.setAcademicProgram(g.academicProgram() == null ? null : g.academicProgram().trim());
         value.setSchool(refs.school(g.schoolId()));
@@ -360,6 +369,7 @@ public class ExpedientService {
     }
 
     private Graduate saveGraduate(ExpedientWriteRequest.GraduateInput request, Graduate current) {
+        PersonNameValidation.validate(request.fullName(), "graduate.fullName");
         String document = blankNull(request.documentNumber());
         String studentCode = blankNull(request.studentCode());
         Map<Long, Graduate> matches = new LinkedHashMap<>();
@@ -429,7 +439,8 @@ public class ExpedientService {
         if (status.equals("completado") || status.equals("sustentado") || finalizedDefense) {
             throw new BusinessValidationException(
                     "modalityId",
-                    "La modalidad no puede cambiarse en un expediente completado o con sustentación finalizada.");
+                    "La modalidad no puede cambiarse en un expediente completado o con sustentación"
+                            + " finalizada.");
         }
     }
 }

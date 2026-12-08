@@ -1,10 +1,12 @@
 package com.claudecoders.grades.expedient.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+
 import java.time.LocalDate;
 
 public record CompleteExpedientRequest(
@@ -19,7 +21,7 @@ public record CompleteExpedientRequest(
             @Size(max = 30) String documentNumber,
             @Size(max = 150) String firstNames,
             @Size(max = 150) String lastNames,
-            @Size(max = 150) String fullName,
+            @Size(max = 300) String fullName,
             @NotNull Long schoolId,
             @Size(max = 200) String academicProgram) {}
 

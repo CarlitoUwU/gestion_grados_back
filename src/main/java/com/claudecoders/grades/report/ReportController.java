@@ -3,9 +3,11 @@ package com.claudecoders.grades.report;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -46,11 +48,16 @@ public class ReportController {
     }
 
     @GetMapping("/draws")
-    @Operation(summary = "Reporte de sorteos externos")
+    @Operation(
+            summary = "Reporte de sorteos externos",
+            description =
+                    "year y semester filtran por fecha del sorteo. Semestre 1: enero a junio;"
+                            + " semestre 2: julio a diciembre.")
     public ReportResponse draws(
             @RequestParam(required = false) @Min(1900) @Max(9999) Integer year,
-            @RequestParam(required = false) @Positive Long schoolId) {
-        return service.draws(year, schoolId);
+            @RequestParam(required = false) @Positive Long schoolId,
+            @RequestParam(required = false) @Min(1) @Max(2) Integer semester) {
+        return service.draws(year, schoolId, semester);
     }
 
     @GetMapping("/defended-works")
